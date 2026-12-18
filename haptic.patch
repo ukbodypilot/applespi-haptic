@@ -1,0 +1,213 @@
+--- upstream/applespi-v7.0.c	2026-12-17 21:09:35.678292662 -0800
++++ applespi.c	2026-12-17 21:23:51.502723317 -0800
+@@ -105,6 +105,33 @@
+ module_param(iso_layout, bool, 0644);
+ MODULE_PARM_DESC(iso_layout, "Enable/Disable hardcoded ISO-layout of the keyboard. ([0] = disabled, 1 = enabled)");
+ 
++static bool haptic = true;
++module_param(haptic, bool, 0644);
++MODULE_PARM_DESC(haptic, "Play a click on the Force Touch actuator when the touchpad is pressed ([1] = on, 0 = off)");
++
++static unsigned char haptic_strength = 150;
++module_param(haptic_strength, byte, 0644);
++MODULE_PARM_DESC(haptic_strength, "Haptic click strength, 0-255 (default 150)");
++
++static unsigned char haptic_softness = 32;
++module_param(haptic_softness, byte, 0644);
++MODULE_PARM_DESC(haptic_softness, "Haptic click softness, 0-255, higher is softer (default 32)");
++
++static bool haptic_release = true;
++module_param(haptic_release, bool, 0644);
++MODULE_PARM_DESC(haptic_release, "Also play a lighter tick when the click is released ([1] = on, 0 = off)");
++
++/*
++ * Force Touch actuator. It sits behind the touchpad as SPI device 3 and
++ * describes itself (info request 0x1020, interface 3) as vendor page 0xff00,
++ * usage 0x0d, with output report 0x53 = play a waveform. This matches the
++ * actuator on Apple Silicon trackpads (AsahiLinux hid-apple-actuator), and the
++ * click waveform below is the one reverse engineered there.
++ */
++#define PACKET_DEV_ACTUATOR	0x03
++#define ACTUATOR_PLAY_REPORT	0x53
++#define ACTUATOR_MODE_REPORT	0x21
++
+ static char touchpad_dimensions[40];
+ module_param_string(touchpad_dimensions, touchpad_dimensions,
+ 		    sizeof(touchpad_dimensions), 0444);
+@@ -403,6 +430,15 @@
+ 
+ 	bool				want_tp_info_cmd;
+ 	bool				want_mt_init_cmd;
++	bool				want_act_info_cmd;
++	bool				want_act_mode_cmd;
++	bool				act_probed;
++	bool				have_actuator;
++	bool				want_hap_press;
++	bool				want_hap_release;
++	bool				last_clicked;
++	bool				hap_sent_press;
++	bool				hap_retried;
+ 	bool				want_cl_led_on;
+ 	bool				have_cl_led_on;
+ 	unsigned int			want_bl_level;
+@@ -811,6 +847,76 @@
+ 
+ 		message->init_mt_command.cmd = cpu_to_le16(0x0102);
+ 
++		/*
++		 * Then find the Force Touch actuator (once), or, on resume, put
++		 * it back in host-controlled mode.
++		 */
++		if (!applespi->act_probed)
++			applespi->want_act_info_cmd = true;
++		else if (applespi->have_actuator)
++			applespi->want_act_mode_cmd = true;
++
++	/* describe interface 3, to find the Force Touch actuator */
++	} else if (applespi->want_act_info_cmd) {
++		applespi->want_act_info_cmd = false;
++		applespi->act_probed = true;
++		applespi->cmd_evt_type = ET_CMD_TP_INI;
++
++		device = PACKET_DEV_INFO;
++
++		message->type = cpu_to_le16(0x1020);
++		msg_len = sizeof(message->tp_info_command);
++
++		message->zero = PACKET_DEV_ACTUATOR;
++		message->rsp_buf_len = cpu_to_le16(0x0200);
++
++	/*
++	 * Force Touch actuator: host-controlled mode (feature report 0x21 = 1).
++	 * After a reboot the actuator refuses the play report (status 0x02 in
++	 * the reply) and stays silent until it has been switched to this mode.
++	 * Switching it once at probe is not always enough: at boot the mode can
++	 * be lost again, so a refused play also re-sends this (see
++	 * applespi_handle_cmd_response()).
++	 */
++	} else if (applespi->want_act_mode_cmd) {
++		applespi->want_act_mode_cmd = false;
++		applespi->cmd_evt_type = ET_CMD_TP_INI;
++
++		device = PACKET_DEV_ACTUATOR;
++
++		message->type = cpu_to_le16(0x0052 | (ACTUATOR_MODE_REPORT << 8));
++		message->rsp_buf_len = cpu_to_le16(0x0002);
++		message->data[0] = ACTUATOR_MODE_REPORT;
++		message->data[1] = 0x01;
++		msg_len = 2 + 2;	/* report + crc16 */
++
++	/* Force Touch actuator: click on press, lighter tick on release */
++	} else if (applespi->want_hap_press || applespi->want_hap_release) {
++		static const u8 click_wave[] = { 0x03, 0x02, 0x22, 0x48, 0x49, 0x01, 0x04,
++						 0x60, 0x17, 0x2d, 0x03, 0x02, 0x18, 0x32, 0x1e };
++		bool press = applespi->want_hap_press;
++
++		if (press)
++			applespi->want_hap_press = false;
++		else
++			applespi->want_hap_release = false;
++		applespi->hap_sent_press = press;
++		applespi->cmd_evt_type = ET_CMD_TP_INI;
++
++		device = PACKET_DEV_ACTUATOR;
++
++		message->type = cpu_to_le16(0x0051 | (ACTUATOR_PLAY_REPORT << 8));
++		message->data[0] = ACTUATOR_PLAY_REPORT;
++		message->data[1] = 0x01;
++		message->data[2] = haptic_strength;
++		message->data[3] = haptic_softness;
++		msg_len = 4;
++		if (press) {
++			memcpy(&message->data[4], click_wave, sizeof(click_wave));
++			msg_len += sizeof(click_wave);
++		}
++		msg_len += 2;	/* crc16 */
++
+ 	/* do we need caps-lock command? */
+ 	} else if (applespi->want_cl_led_on != applespi->have_cl_led_on) {
+ 		applespi->have_cl_led_on = applespi->want_cl_led_on;
+@@ -1049,6 +1155,18 @@
+ 	input_mt_sync_frame(input);
+ 	input_report_key(input, BTN_LEFT, t->clicked);
+ 
++	if (!!t->clicked != applespi->last_clicked) {
++		applespi->last_clicked = !!t->clicked;
++		if (haptic && applespi->have_actuator) {
++			guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
++			if (applespi->last_clicked)
++				applespi->want_hap_press = true;
++			else if (haptic_release)
++				applespi->want_hap_release = true;
++			applespi_send_cmd_msg(applespi);
++		}
++	}
++
+ 	input_sync(input);
+ }
+ 
+@@ -1332,10 +1450,64 @@
+ 	applespi_register_touchpad_device(applespi, &applespi->rcvd_tp_info);
+ }
+ 
++static const u8 *applespi_find_bytes(const u8 *buf, size_t len,
++				    const u8 *pat, size_t plen)
++{
++	size_t i;
++
++	for (i = 0; i + plen <= len; i++)
++		if (!memcmp(buf + i, pat, plen))
++			return buf + i;
++	return NULL;
++}
++
+ static void applespi_handle_cmd_response(struct applespi_data *applespi,
+ 					 struct spi_packet *packet,
+ 					 struct message *message)
+ {
++	/*
++	 * The actuator refused a play report (status 0x02): it is not in
++	 * host-controlled mode. Switch it back and replay the click, once.
++	 */
++	if (packet->device == PACKET_DEV_ACTUATOR &&
++	    le16_to_cpu(message->type) == (0x0051 | (ACTUATOR_PLAY_REPORT << 8))) {
++		guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
++
++		if (message->zero == 0x02 && !applespi->hap_retried) {
++			applespi->hap_retried = true;
++			applespi->want_act_mode_cmd = true;
++			if (applespi->hap_sent_press)
++				applespi->want_hap_press = true;
++			else
++				applespi->want_hap_release = true;
++		} else {
++			applespi->hap_retried = false;
++		}
++		return;
++	}
++
++	if (packet->device == PACKET_DEV_INFO &&
++	    le16_to_cpu(message->type) == 0x1020 &&
++	    message->zero == PACKET_DEV_ACTUATOR) {
++		static const u8 act_usage[] = { 0x06, 0x00, 0xff, 0x09, 0x0d };
++		static const u8 play_id[] = { 0x85, ACTUATOR_PLAY_REPORT };
++		size_t len = min_t(size_t, le16_to_cpu(message->length),
++				   sizeof(((struct spi_packet *)0)->data) - MSG_HEADER_SIZE - 2);
++		const u8 *play = applespi_find_bytes(message->data, len, play_id, sizeof(play_id));
++
++		applespi->have_actuator =
++			applespi_find_bytes(message->data, len, act_usage, sizeof(act_usage)) && play &&
++			memchr(play, 0x91, message->data + len - play);
++		dev_info(&applespi->spi->dev, "Force Touch actuator %s\n",
++			 applespi->have_actuator ? "found, haptic click available" :
++						   "not recognised, haptics off");
++		if (applespi->have_actuator) {
++			guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
++			applespi->want_act_mode_cmd = true;
++		}
++		return;
++	}
++
+ 	if (packet->device == PACKET_DEV_INFO &&
+ 	    le16_to_cpu(message->type) == 0x1020) {
+ 		/*
