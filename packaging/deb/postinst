@@ -1,0 +1,31 @@
+#!/bin/sh
+set -e
+NAME=applespi-haptic
+VERSION=@VERSION_DKMS@
+
+refresh_initramfs() {
+	# Ubuntu 26.04 loads applespi from the initramfs: a stale copy there wins at boot.
+	if command -v update-initramfs >/dev/null 2>&1; then
+		update-initramfs -u -k all || true
+	elif command -v dracut >/dev/null 2>&1; then
+		dracut --regenerate-all -f || true
+	fi
+}
+
+case "$1" in
+configure)
+	# Builds and installs for every kernel with headers; skips the others with a message.
+	/usr/lib/dkms/common.postinst $NAME $VERSION "" "" "$2"
+	depmod -a || true
+	refresh_initramfs
+	if [ -d /sys/module/applespi ] && [ -e "/lib/modules/$(uname -r)/updates/dkms/applespi.ko" -o -e "/lib/modules/$(uname -r)/updates/dkms/applespi.ko.zst" ]; then
+		echo "Reloading applespi (keyboard and trackpad pause for a second)..."
+		modprobe -r applespi 2>/dev/null && modprobe applespi || echo "Could not reload applespi now; it loads at the next boot."
+	fi
+	if [ ! -e "/lib/modules/$(uname -r)/build" ]; then
+		echo "NOTE: no kernel headers for $(uname -r), so the driver was not built for it."
+		echo "      Install them (sudo apt install linux-headers-$(uname -r)) and run: sudo dpkg-reconfigure $NAME"
+	fi
+	;;
+esac
+exit 0

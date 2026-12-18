@@ -1,0 +1,19 @@
+#!/bin/sh
+# Clear out installs made by install.sh (or older packages) under other
+# versions, so only one applespi-haptic is ever registered with DKMS.
+set -e
+NAME=applespi-haptic
+VERSION=@VERSION_DKMS@
+if [ "$1" = install ] || [ "$1" = upgrade ]; then
+	if command -v dkms >/dev/null 2>&1; then
+		for v in $(dkms status -m $NAME 2>/dev/null | sed -n "s|^$NAME/\([^,:]*\)[,:].*|\1|p" | sort -u); do
+			[ "$v" = "$VERSION" ] && continue
+			echo "Removing the earlier $NAME $v install..."
+			dkms remove -m $NAME -v "$v" --all >/dev/null 2>&1 || true
+			if ! dpkg -S "/usr/src/$NAME-$v" >/dev/null 2>&1; then
+				rm -rf "/usr/src/$NAME-$v"
+			fi
+		done
+	fi
+fi
+exit 0

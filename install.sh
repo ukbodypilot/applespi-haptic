@@ -9,7 +9,7 @@
 set -eu
 
 NAME=applespi-haptic
-VERSION=1.0
+VERSION=1.1
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 [[ $EUID -eq 0 ]] || { echo "Run as root: sudo $0 ${1:-}"; exit 1; }

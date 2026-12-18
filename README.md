@@ -17,22 +17,32 @@ stays off and the keyboard and trackpad work as before.
 
 ## Install
 
-You need DKMS and the headers for your running kernel:
+**Ubuntu / Debian:** download `applespi-haptic_1.1-1_all.deb` from
+[Releases](https://github.com/ukbodypilot/applespi-haptic/releases/latest), then:
 
 ```bash
-sudo apt install dkms linux-headers-$(uname -r)
+sudo apt install ./applespi-haptic_1.1-1_all.deb
+```
+
+apt pulls in DKMS and the kernel headers. The package builds the driver,
+replaces the kernel's `applespi` with it (DKMS rebuilds it on every kernel
+upgrade), rebuilds the initramfs (some distributions, Ubuntu 26.04 among them,
+load `applespi` from there at boot) and reloads it. The keyboard and trackpad
+pause for about a second. Then press the trackpad. It also replaces an earlier
+`install.sh` install.
+
+To go back to the kernel's own driver: `sudo apt remove applespi-haptic`.
+
+**Other distributions:** you need DKMS and the headers for your running kernel:
+
+```bash
 git clone https://github.com/ukbodypilot/applespi-haptic
 cd applespi-haptic
 sudo ./install.sh
 ```
 
-The installer builds the driver, replaces the kernel's `applespi` with it (DKMS
-rebuilds it on every kernel upgrade), rebuilds the initramfs (some distributions,
-Ubuntu 26.04 among them, load `applespi` from there at boot), reloads it, and
-checks that the actuator was found. The keyboard and trackpad pause for about a second while it reloads.
-Then press the trackpad.
-
-To go back to the kernel's own driver: `sudo ./install.sh -r`.
+It does the same as the package and checks that the actuator was found. To go
+back: `sudo ./install.sh -r`.
 
 ## Settings
 
@@ -42,18 +52,25 @@ To go back to the kernel's own driver: `sudo ./install.sh -r`.
 | `haptic_strength` | `150` | 0 to 255 |
 | `haptic_softness` | `32` | 0 to 255, higher is softer |
 | `haptic_release` | `1` | Lighter tick on release (`0` turns it off) |
+| `haptic_click_pressure` | `0` | How hard to press for a click. `0`: the trackpad decides (at about 128). Otherwise the total finger pressure: about 90 is light, 128 medium, 200 firm |
+| `haptic_release_percent` | `50` | With `haptic_click_pressure`, the click lets go below this share of it |
 
 Try them live, no reload needed:
 
 ```bash
 echo 200 | sudo tee /sys/module/applespi/parameters/haptic_strength
+echo 90 | sudo tee /sys/module/applespi/parameters/haptic_click_pressure
 ```
 
 To keep a setting, put it in `/etc/modprobe.d/applespi-haptic.conf`, for example:
 
 ```
-options applespi haptic_strength=200 haptic_softness=32
+options applespi haptic_strength=200 haptic_softness=32 haptic_click_pressure=90
 ```
+
+**Then rebuild the initramfs** (`sudo update-initramfs -u` on Ubuntu/Debian).
+Where `applespi` loads from the initramfs, the boot reads the copy of this file
+inside it, and a change to the file alone is lost at the next boot.
 
 The defaults were picked by ear and by finger on one MacBook8,1. If yours feels
 different, tell us what you settled on.

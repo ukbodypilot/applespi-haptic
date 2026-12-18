@@ -121,6 +121,14 @@ static bool haptic_release = true;
 module_param(haptic_release, bool, 0644);
 MODULE_PARM_DESC(haptic_release, "Also play a lighter tick when the click is released ([1] = on, 0 = off)");
 
+static unsigned int haptic_click_pressure;
+module_param(haptic_click_pressure, uint, 0644);
+MODULE_PARM_DESC(haptic_click_pressure, "Finger pressure that makes a click, summed over all fingers ([0] = the trackpad decides, at about 128; about 90 is light, 200 firm)");
+
+static unsigned int haptic_release_percent = 50;
+module_param(haptic_release_percent, uint, 0644);
+MODULE_PARM_DESC(haptic_release_percent, "With haptic_click_pressure, the click is released below this percentage of it (10-100, default 50)");
+
 /*
  * Force Touch actuator. It sits behind the touchpad as SPI device 3 and
  * describes itself (info request 0x1020, interface 3) as vendor page 0xff00,
@@ -1124,6 +1132,8 @@ static void report_tp_state(struct applespi_data *applespi,
 	const struct tp_finger *f;
 	struct input_dev *input;
 	const struct applespi_tp_info *tp_info = &applespi->tp_info;
+	unsigned int thr, pct, pressure = 0;
+	bool clicked;
 	int i, n;
 
 	/* touchpad_input_dev is set async in worker */
@@ -1153,10 +1163,34 @@ static void report_tp_state(struct applespi_data *applespi,
 				   &applespi->pos[i], &t->fingers[i]);
 
 	input_mt_sync_frame(input);
-	input_report_key(input, BTN_LEFT, t->clicked);
 
-	if (!!t->clicked != applespi->last_clicked) {
-		applespi->last_clicked = !!t->clicked;
+	/*
+	 * The trackpad reports a click at its own fixed pressure. With
+	 * haptic_click_pressure set, decide it here from the total finger
+	 * pressure instead, releasing at a lower pressure so it does not chatter.
+	 */
+	clicked = !!t->clicked;
+	thr = READ_ONCE(haptic_click_pressure);
+	if (thr) {
+		for (i = 0; i < t->number_of_fingers; i++) {
+			int p = le16_to_int(t->fingers[i].pressure);
+
+			if (p > 0)
+				pressure += p;
+		}
+		pct = clamp(READ_ONCE(haptic_release_percent), 10U, 100U);
+		if (applespi->last_clicked)
+			clicked = pressure * 100 >= thr * pct;
+		else
+			clicked = pressure >= thr;
+		if (!t->number_of_fingers)
+			clicked = false;
+	}
+
+	input_report_key(input, BTN_LEFT, clicked);
+
+	if (clicked != applespi->last_clicked) {
+		applespi->last_clicked = clicked;
 		if (haptic && applespi->have_actuator) {
 			guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
 			if (applespi->last_clicked)

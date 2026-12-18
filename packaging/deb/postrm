@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+case "$1" in
+remove|purge)
+	depmod -a || true
+	if command -v update-initramfs >/dev/null 2>&1; then
+		update-initramfs -u -k all || true
+	elif command -v dracut >/dev/null 2>&1; then
+		dracut --regenerate-all -f || true
+	fi
+	if [ -d /sys/module/applespi ]; then
+		echo "Reloading the kernel's own applespi (keyboard and trackpad pause for a second)..."
+		modprobe -r applespi 2>/dev/null && modprobe applespi || true
+	fi
+	;;
+esac
+exit 0

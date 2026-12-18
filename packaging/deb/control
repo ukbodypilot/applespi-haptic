@@ -1,0 +1,20 @@
+Package: applespi-haptic
+Version: @VERSION@
+Section: kernel
+Priority: optional
+Architecture: all
+Depends: dkms (>= 2.8), kmod
+Recommends: linux-headers-generic | linux-headers-amd64 | linux-headers
+Installed-Size: @SIZE@
+Maintainer: ukbodypilot <ukbodypilot@users.noreply.github.com>
+Homepage: https://github.com/ukbodypilot/applespi-haptic
+Description: Force Touch haptic click for Intel MacBooks (applespi driver, DKMS)
+ The kernel's applespi keyboard and trackpad driver with one addition: on
+ the 12-inch MacBook (MacBook8,1) it plays a click on the Force Touch
+ trackpad's actuator when you press, and a lighter tick when you let go,
+ the way macOS does.
+ .
+ The driver asks the trackpad for its actuator first, so on a Mac without
+ one the click stays off and the keyboard and trackpad work as before.
+ DKMS rebuilds it on every kernel upgrade. Removing this package puts the
+ kernel's own applespi back.
