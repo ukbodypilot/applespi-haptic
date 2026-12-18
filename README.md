@@ -74,6 +74,21 @@ sudo update-initramfs -u
 The serial port that Bluetooth uses shares that DMA engine and falls back to PIO
 the same way.
 
+## Known problem on the MacBook8,1: no keyboard or trackpad after sleep
+
+On our MacBook8,1, after a suspend and resume the keyboard and trackpad stay
+dead (`SPI transfer timed out` again), and reloading the drivers does not bring
+them back; only a reboot does. This is below `applespi`: the July 2026 kernel
+list threads above report that the LPSS SPI controller loses its state across
+S3. Until that is fixed in the kernel, the reliable answer is to turn sleep off:
+
+```bash
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+```
+
+(The driver does put the actuator back into host-controlled mode on resume, but
+because of this we have not been able to test that path.)
+
 ## How it works
 
 The SPI link to the keyboard and trackpad carries HID reports wrapped in Apple's
