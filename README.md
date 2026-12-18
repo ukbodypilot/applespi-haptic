@@ -12,6 +12,9 @@ lighter tick, the way macOS does.
 before it plays anything (see below), so on a Mac without it, the click simply
 stays off and the keyboard and trackpad work as before.
 
+**On Windows (Boot Camp)?** The same click, with an installer, is in
+[applespi-haptic-windows](https://github.com/ukbodypilot/applespi-haptic-windows).
+
 ## Install
 
 You need DKMS and the headers for your running kernel:
